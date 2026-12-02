@@ -15,6 +15,7 @@ import { SentinelService } from "../engine/service.js";
 import { registerSentinelCommands, type DshCommandsService } from "./commands.js";
 import {
   registerSentinelRoutes,
+  type ConnectionServiceLike,
   type CordisHostScopeLike,
   type DshWebServer,
 } from "./routes.js";
@@ -173,8 +174,44 @@ export async function apply(ctx: HostContext): Promise<void> {
     }
   };
 
+  // Capture the connection.authentication-scoped context when present (DSH >= 0.2.3)
+  // so `connection.admit()` can verify browser credentials without Cordis throwing
+  // an undeclared-property error; older hosts fall back to `ctx.get("connection")`.
+  let gateCtx: HostContext | undefined;
+  if (typeof ctx.inject === "function") {
+    try {
+      const gateHandle = ctx.inject(["connection", "connection.authentication"], (loginCtx) => {
+        if (rootDisposed) return;
+        gateCtx = loginCtx;
+        const clear = () => {
+          if (gateCtx === loginCtx) gateCtx = undefined;
+        };
+        if (typeof loginCtx.on === "function") {
+          loginCtx.on("dispose", clear);
+        } else {
+          disposers.push(clear);
+        }
+      });
+      if (gateHandle) {
+        disposers.push(() => releaseHandle(gateHandle));
+      }
+    } catch {
+      // older DSH host without connection.authentication service
+    }
+  }
+
+  const getConnection = (): ConnectionServiceLike | undefined => {
+    try {
+      return ((gateCtx ?? ctx).get?.("connection") as ConnectionServiceLike | undefined) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   bindService("webServer", (scoped) =>
-    scoped.webServer ? registerSentinelRoutes(scoped.webServer, activeService, scoped) : () => {},
+    scoped.webServer
+      ? registerSentinelRoutes(scoped.webServer, activeService, scoped, { getConnection })
+      : () => {},
   );
   bindService("tools", (scoped) => registerSentinelTools(scoped.tools, activeService));
   bindService("commands", (scoped) => registerSentinelCommands(scoped.commands, activeService));

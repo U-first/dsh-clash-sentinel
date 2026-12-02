@@ -19,8 +19,21 @@ export interface BrowserAuthLike {
   isAuthenticated?: ((req: http.IncomingMessage, secure: boolean) => boolean) | boolean;
 }
 
+export interface AdmissionFacts {
+  method: string;
+  headers: http.IncomingMessage["headers"];
+  socket: http.IncomingMessage["socket"];
+  url: string;
+}
+
 export interface ConnectionServiceLike {
   browserAuth?: BrowserAuthLike;
+  requestRejection?: (req: http.IncomingMessage) => number | undefined;
+  admit?: (facts: AdmissionFacts) => { rejection?: number } | undefined;
+}
+
+export interface RouteRegistrationOptions {
+  getConnection?: () => ConnectionServiceLike | null | undefined;
 }
 
 export interface CordisHostScopeLike {
@@ -106,7 +119,63 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes = 65_536): Promi
   });
 }
 
-function resolveConnection(scope?: CordisHostScopeLike): ConnectionServiceLike | null {
+export function admissionFacts(req: http.IncomingMessage): AdmissionFacts {
+  const host = req.headers?.host ?? "localhost";
+  const scheme =
+    (req.socket as { encrypted?: boolean } | undefined)?.encrypted === true ? "https" : "http";
+  let url: string;
+  try {
+    url = new URL(req.url ?? "/", `${scheme}://${host}`).href;
+  } catch {
+    url = `${scheme}://localhost/`;
+  }
+  return {
+    method: req.method ?? "GET",
+    headers: req.headers ?? {},
+    socket: req.socket,
+    url,
+  };
+}
+
+function checkHostAdmission(
+  req: http.IncomingMessage,
+  webServer: DshWebServer,
+  connection: ConnectionServiceLike | null | undefined,
+  method: "GET" | "POST",
+): number | undefined {
+  if (typeof connection?.requestRejection === "function") {
+    try {
+      const status = connection.requestRejection(req);
+      return typeof status === "number" ? status : undefined;
+    } catch {
+      return 403;
+    }
+  }
+  if (typeof connection?.admit === "function") {
+    try {
+      const answer = connection.admit(admissionFacts(req));
+      if (typeof answer?.rejection === "number") return answer.rejection;
+      return answer === undefined ? 403 : undefined;
+    } catch {
+      return 403;
+    }
+  }
+  if (method === "POST" && !isAuthed(req, webServer, connection)) {
+    return 401;
+  }
+  return undefined;
+}
+
+function resolveConnection(
+  scope?: CordisHostScopeLike,
+  options?: RouteRegistrationOptions,
+): ConnectionServiceLike | null {
+  try {
+    const viaGate = options?.getConnection?.();
+    if (viaGate) return viaGate;
+  } catch {
+    // fall through to scope lookup
+  }
   try {
     const conn = scope?.get?.("connection") as ConnectionServiceLike | undefined;
     return conn ?? null;
@@ -119,6 +188,7 @@ export function registerSentinelRoutes(
   webServer: DshWebServer,
   service: SentinelService,
   scope?: CordisHostScopeLike,
+  options?: RouteRegistrationOptions,
 ): () => void {
   const disposers: Array<() => void> = [];
   const activeStreams = new Set<() => void>();
@@ -138,19 +208,27 @@ export function registerSentinelRoutes(
           ? {
               req: arg1 as http.IncomingMessage,
               res: arg2,
-              connection: resolveConnection(scope) ?? undefined,
+              connection: resolveConnection(scope, options) ?? undefined,
             }
           : {
               ...(arg1 as DshRouteContext),
-              connection: (arg1 as DshRouteContext).connection ?? resolveConnection(scope) ?? undefined,
+              connection:
+                (arg1 as DshRouteContext).connection ?? resolveConnection(scope, options) ?? undefined,
             };
 
-      if (ctx.req.method?.toUpperCase() !== method) {
-        sendJson(ctx.res, 405, { ok: false, error: `Method ${ctx.req.method} not allowed` });
+      const rejection = checkHostAdmission(ctx.req, webServer, ctx.connection, method);
+      if (rejection !== undefined) {
+        const error =
+          rejection === 401
+            ? "Authentication required"
+            : rejection === 503
+              ? "Host authentication service unavailable"
+              : "Request refused by host admission gate";
+        sendJson(ctx.res, rejection, { ok: false, error });
         return;
       }
-      if (method === "POST" && !isAuthed(ctx.req, webServer, ctx.connection)) {
-        sendJson(ctx.res, 401, { ok: false, error: "Authentication required" });
+      if (ctx.req.method?.toUpperCase() !== method) {
+        sendJson(ctx.res, 405, { ok: false, error: `Method ${ctx.req.method} not allowed` });
         return;
       }
       try {

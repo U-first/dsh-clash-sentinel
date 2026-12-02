@@ -430,10 +430,75 @@ describe("Host Hot-Plug, SSE Teardown & HTTP Status Codes", () => {
 
     // Trigger hot-unplug dispose
     for (const fn of rootDisposeListeners) fn();
-    expect(injectDisposed).toBe(3);
+    expect(injectDisposed).toBe(4);
     expect(routeCount).toBe(0);
     expect(toolCount).toBe(0);
     expect(cmdCount).toBe(0);
+  });
+
+  it("enforces host connection.requestRejection and connection.admit on GET and POST routes", async () => {
+    const service = new SentinelService();
+    const handlers = new Map<string, DshRouteHandler>();
+    let activeConnection: {
+      requestRejection?: (req: http.IncomingMessage) => number | undefined;
+      admit?: (facts: { url: string; method: string }) => { rejection?: number } | undefined;
+    } = {};
+
+    const disposeRoutes = registerSentinelRoutes(
+      {
+        register: (route) => {
+          handlers.set(route.path, route.handler);
+          return () => {
+            handlers.delete(route.path);
+          };
+        },
+      },
+      service,
+      undefined,
+      { getConnection: () => activeConnection },
+    );
+
+    const stateHandler = handlers.get("/dsh-clash-sentinel/state") as (
+      r: http.IncomingMessage,
+      s: http.ServerResponse,
+    ) => Promise<void>;
+
+    // 1) requestRejection returns 401 -> refused on GET
+    activeConnection = { requestRejection: () => 401 };
+    const r1 = createMockRes();
+    await stateHandler(createMockReq("GET", "/dsh-clash-sentinel/state") as unknown as http.IncomingMessage, r1 as unknown as http.ServerResponse);
+    expect(r1.statusCode).toBe(401);
+
+    // 2) requestRejection throws -> fails closed with 403
+    activeConnection = {
+      requestRejection: () => {
+        throw new Error("host gate error");
+      },
+    };
+    const r2 = createMockRes();
+    await stateHandler(createMockReq("GET", "/dsh-clash-sentinel/state") as unknown as http.IncomingMessage, r2 as unknown as http.ServerResponse);
+    expect(r2.statusCode).toBe(403);
+
+    // 3) admit returns { rejection: 403 } -> refused; admit returns {} -> allowed
+    let seenUrl = "";
+    activeConnection = {
+      admit: (facts) => {
+        seenUrl = facts.url;
+        return { rejection: 403 };
+      },
+    };
+    const r3 = createMockRes();
+    await stateHandler(createMockReq("GET", "/dsh-clash-sentinel/state") as unknown as http.IncomingMessage, r3 as unknown as http.ServerResponse);
+    expect(r3.statusCode).toBe(403);
+    expect(seenUrl).toContain("/dsh-clash-sentinel/state");
+
+    activeConnection = { admit: () => ({}) };
+    const r4 = createMockRes();
+    await stateHandler(createMockReq("GET", "/dsh-clash-sentinel/state") as unknown as http.IncomingMessage, r4 as unknown as http.ServerResponse);
+    expect(r4.statusCode).toBe(200);
+
+    disposeRoutes();
+    service.dispose();
   });
 });
 
