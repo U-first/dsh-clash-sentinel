@@ -1,0 +1,15 @@
+# dsh-clash-sentinel — DeepSeek Harness bundle patch layer
+#
+# Mounts the plugin host half (`lib/index.js`) into the active DSH profile.
+# The client half (`lib/client.js`) is discovered automatically by DSH via
+# `package.json` -> `exports["./client"]` and `dsh.client.platform = "web"`.
+#
+# Boot safety:
+# - Enabling this plugin does NOT auto-switch any proxy node unless the user
+#   explicitly enables `autoSwitch: true` or clicks a switch action.
+# - Disabling or unloading the plugin aborts any in-flight evaluation run,
+#   restores any pending transaction snapshot, and unregisters all routes/slots.
+
+- insert:
+    - id: clash-sentinel-plugin
+      name: dsh-clash-sentinel

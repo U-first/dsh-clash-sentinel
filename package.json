@@ -1,0 +1,78 @@
+{
+  "name": "dsh-clash-sentinel",
+  "version": "0.1.0",
+  "description": "Zero-dependency DeepSeek Harness plugin for Clash / Clash Verge / Mihomo node evaluation (P95 latency & jitter, IPPure/IPInfo/Cloudflare purity & geo-consensus, Claude/OpenAI/Gemini/GitHub anti-degradation probes) with isolated probing, hysteresis-guarded auto-selection, and automatic rollback.",
+  "license": "MIT",
+  "author": "U-first",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "!lib/**/*.map",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "clash",
+    "clash-verge",
+    "clash-verge-rev",
+    "mihomo",
+    "proxy-selector",
+    "ippure",
+    "ai-probe",
+    "ai-agents",
+    "anti-degradation",
+    "claude",
+    "openai",
+    "gemini",
+    "zero-dependencies"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "prepare": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "deploy:local": "node scripts/deploy-local.mjs",
+    "deploy:uninstall": "node scripts/deploy-local.mjs --uninstall",
+    "check": "npm run typecheck && npm run build && npm run test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/U-first/dsh-clash-sentinel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/U-first/dsh-clash-sentinel/issues"
+  },
+  "homepage": "https://github.com/U-first/dsh-clash-sentinel#readme",
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.20",
+    "esbuild": "^0.25.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
